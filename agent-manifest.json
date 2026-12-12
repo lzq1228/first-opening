@@ -1,0 +1,89 @@
+{
+  "brand": "First Opening Assistant",
+  "networks": [
+    {
+      "name": "first_opening",
+      "front_man": "opening_guide",
+      "hocon": "./first_opening.network.json",
+      "description": "Search childcare openings across independent providers. Works fully without an AI key; connect one only if you want to ask in chat.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "I start a job in three weeks. My daughter is a toddler, we need a subsidy spot, Spanish-speaking staff, north side, weekdays.",
+        "Which openings expire soonest, and what should I do today?",
+        "What documents do I need ready for a subsidy spot?",
+        "Book me a tour at the best match this week.",
+        "Guarantee my child a spot and take my deposit."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [
+    "https://sunrise-center-desk.github.io",
+    "https://little-acorns-desk.github.io",
+    "https://northside-headstart-desk.github.io"
+  ],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls only the partner sites in allowed_peers, after the visitor agrees, plus page-local actions."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "first_opening",
+    "front_man": "opening_guide",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#0f766e"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "first_opening",
+        "front_man": "opening_guide",
+        "aliases": [
+          "first_opening",
+          "opening_guide"
+        ],
+        "url": "first_opening"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_search_state",
+      "compute_age_band",
+      "set_search_criteria",
+      "search_openings",
+      "explain_match",
+      "save_to_plan",
+      "get_document_checklist",
+      "get_plan",
+      "prepare_tour_request",
+      "get_network_info"
+    ]
+  }
+}

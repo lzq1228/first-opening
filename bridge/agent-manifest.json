@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "first_opening"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "./bridge-actions.js"
+  }
+}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First Opening — childcare openings relay</title>
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="site.js"></script>
+</head><body>
+<header class="top"><h1>First Opening <span class="badge">Demo network</span></h1>
+<p>Your child's details never leave this browser. Independent providers publish expiring openings on their own sites; this desk only sends an age band and a start window, with your consent.</p></header>
+<main>
+<section class="card" aria-label="Your search">
+<h2>What you need</h2>
+<label>Age band <select id="age_band">
+<option value="infant">Infant</option><option value="toddler" selected>Toddler</option>
+<option value="twos">Twos</option><option value="preschool">Preschool</option><option value="pre_k">Pre-K</option>
+</select></label>
+<label>Start date <input id="start_date" type="date"></label>
+<label>Zone <select id="zone"><option>north</option><option>central</option><option>south</option><option>east</option><option>west</option></select></label>
+<label>Language <select id="language"><option value="">Any</option><option value="en">English</option><option value="es" selected>Spanish</option></select></label>
+<label><input id="needs_subsidy" type="checkbox" checked> Need a subsidy spot</label>
+<p>Days: Mon–Fri (prefilled example search)</p>
+<div class="preview" id="preview" aria-label="What will be sent"></div>
+<p><button id="ask">Ask the network</button></p>
+<p id="board-status" role="status"></p>
+</section>
+<section aria-label="Answer board"><h2>Answer board</h2><div id="board"></div></section>
+<section class="card" aria-label="Your plan"><h2>Your plan</h2><div id="plan"></div>
+<h3>Disclosure ledger</h3><div id="ledger"></div>
+<p><button class="secondary" id="wipe">Clear my local data</button></p></section>
+</main>
+
+<section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+  <h2 id="assistant-heading">Ask First Opening</h2>
+  <p>Optional AI assistant. Everything on this page works without an AI key; connect a free OpenRouter/Otari account or paste a key only if you want to ask in chat.</p>
+  <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+  <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+  <div id="agent-app">
+    <div data-ns-slot="header"></div>
+    <div class="assistant-panels">
+      <div data-ns-slot="chat"></div>
+      <div data-ns-slot="agents"></div>
+    </div>
+    <div data-ns-slot="settings"></div>
+  </div>
+</section>
+<footer>Demo network — fictional providers, seeded vacancies with timestamps relative to your visit. License numbers are provider-reported, not verified. Fees are bands, not quotes. Static sites: your plan and ledger live only in this browser.</footer>
+<script type="module" src="app.js"></script>
+</body></html>
