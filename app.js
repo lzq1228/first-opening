@@ -26,20 +26,30 @@ export class App {
     sourceNote: "",
 
     async loadProviders() {
-      const loaded = [];
-      let live = 0;
-      for (const peer of PEERS.providers) {
+      // Parallel with a hard per-provider timeout: a hanging or broken
+      // partner desk must never freeze the answer board (Phase 3).
+      const results = await Promise.all(PEERS.providers.map(async (peer) => {
         try {
-          const res = await fetch(peer.origin + "/vacancies.json", { mode: "cors" });
+          const ctl = new AbortController();
+          const timer = setTimeout(() => ctl.abort(), 4000);
+          let res;
+          try {
+            res = await fetch(peer.origin + "/vacancies.json",
+              { mode: "cors", signal: ctl.signal });
+          } finally { clearTimeout(timer); }
           if (!res.ok) throw new Error("HTTP " + res.status);
           const data = reanchorSeed(await res.json());
           if (!validateProviderData(data).ok) throw new Error("invalid provider data");
-          loaded.push(data); live += 1;
+          return { data, live: true };
         } catch {
           const seed = seedProviders().find((s) => s.provider.id === peer.id);
-          if (seed) loaded.push({ ...seed, demo_seed: true, fallback: true });
+          return seed
+            ? { data: { ...seed, demo_seed: true, fallback: true }, live: false }
+            : null;
         }
-      }
+      }));
+      const loaded = results.filter(Boolean).map((r) => r.data);
+      const live = results.filter((r) => r && r.live).length;
       App.page.providers = loaded;
       App.page.sourceNote = live === PEERS.providers.length
         ? "Live from each provider's own site."
@@ -225,7 +235,9 @@ function renderBoard() {
     + groupHtml("Near miss — off by one thing", b.nearMiss, "nearMiss", "Nothing is off by just one thing.");
   document.querySelectorAll("[data-tour]").forEach((btn) => btn.addEventListener("click", () => {
     const prep = App.page.prepareTour({ provider_id: btn.dataset.tour, vacancy_id: btn.dataset.vacancy });
-    if (prep.ok) window.open(prep.url, "_blank", "noopener");
+    // No noopener: the provider window returns the reference code via
+    // postMessage to its opener (origin-checked on receipt, Phase 3 fix).
+    if (prep.ok) window.open(prep.url, "_blank");
   }));
   document.querySelectorAll("[data-save]").forEach((btn) => btn.addEventListener("click", () => {
     App.page.saveToPlan({ note: btn.dataset.save, kind: "saved_result" });
