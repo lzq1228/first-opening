@@ -67,7 +67,35 @@ export class AssistantMount {
     return confirmed;
   }
 
+  // Disclosure ledger gate (main desk): every approved cross-site ask is
+  // logged; repeats are cache hits and free; budget exhausted declines
+  // before the card. "Always allow" is treated as allow-once so no ask
+  // escapes the ledger.
+  static ledgerGate(info) {
+    let ledger = { budget: 12, entries: [] };
+    try { ledger = JSON.parse(localStorage.getItem("fo_ledger")) ?? ledger; } catch {}
+    const key = "chat:" + info.peerOrigin + ":" + (info.requestText || "");
+    const cached = ledger.entries.some((e) => e.key === key && !e.cached);
+    const spent = ledger.entries.filter((e) => !e.cached).length;
+    return { ledger, key, cached, exhausted: !cached && spent >= ledger.budget };
+  }
+
+  static ledgerRecord(info, gate) {
+    gate.ledger.entries.push({ at: new Date().toISOString(),
+      peer: info.peerLabel || info.peerOrigin,
+      fields: ["age_band", "start_window", "days", "needs_subsidy", "language", "zone"],
+      key: gate.key, cached: gate.cached });
+    localStorage.setItem("fo_ledger", JSON.stringify(gate.ledger));
+    window.dispatchEvent(new Event("fo-ledger"));
+  }
+
   static async consent(info) {
+    const gate = AssistantMount.ledgerGate(info);
+    if (gate?.exhausted) {
+      const status = document.querySelector("#assistant-status");
+      if (status) status.textContent = "Disclosure budget for this session is used up, so no new cross-site ask was sent. The answer board still shows published openings; clear local data to reset the ledger.";
+      return "decline";
+    }
     const answer = AssistantMount.defaultConsent(info);
     const card = document.querySelectorAll("#ns-msgs .ns-consent");
     const el = card[card.length - 1];
@@ -78,6 +106,10 @@ export class AssistantMount {
     }
     const decision = await answer;
     AssistantMount.keepFocusInChat();
+    if (gate && (decision === "allow" || decision === "always")) {
+      AssistantMount.ledgerRecord(info, gate);
+      return "allow";
+    }
     return decision;
   }
 

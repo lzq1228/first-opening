@@ -8,6 +8,21 @@ const S = (props, required) => ({ type: "object", additionalProperties: false,
   properties: props, ...(required ? { required } : {}) });
 const str = (description, extra = {}) => ({ type: "string", description, ...extra });
 
+// Every action: never throws to the model, never returns undefined,
+// result JSON capped well under the 64KB spec limit.
+const guard = (fn) => async (a) => {
+  try {
+    const result = await fn(a ?? {});
+    if (result === undefined) return { ok: false, reason: "Action returned nothing.", field: "result" };
+    if (JSON.stringify(result).length > 60000) {
+      return { ok: false, reason: "Result too large; ask for a narrower slice.", field: "result" };
+    }
+    return result;
+  } catch (error) {
+    return { ok: false, reason: "Action failed: " + (error?.message || "unknown"), field: "action" };
+  }
+};
+
 class SiteActions {
   static registerActions(actions) {
     const defs = [
@@ -23,6 +38,10 @@ class SiteActions {
         inputSchema: S({ age_band: str("Age band code.", { enum: ["infant", "toddler", "twos", "preschool", "pre_k"] }),
           start_date: str("Start date YYYY-MM-DD."), zone: str("Coarse zone.", { enum: ["north", "central", "south", "east", "west"] }),
           language: str("Language code such as es, or empty for any."),
+          days: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+            description: "Days needed." },
+          flexible_days: { type: "boolean", description: "True if days are flexible." },
+          budget_band: str("Fee band the family can manage.", { enum: ["$", "$$", "$$$"] }),
           needs_subsidy: { type: "boolean", description: "Whether a subsidy spot is needed." } }),
         description: "Update the parent's local search criteria; the page refreshes. Reversible. Follow with website_search_openings.",
         execute: (a) => App.page.setCriteria(a) },
@@ -53,7 +72,7 @@ class SiteActions {
         description: "List the providers in this demo network and their desk origins.",
         execute: () => App.page.networkInfo() },
     ];
-    for (const d of defs) actions.register(d);
+    for (const d of defs) actions.register({ ...d, execute: guard(d.execute) });
   }
 }
 export const registerActions = SiteActions.registerActions;

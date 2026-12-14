@@ -4,7 +4,8 @@
 // converted to an age band in this browser and never stored or sent.
 import { judgeCriteria, matchOpenings, narrowPayload, seedProviders, ageBandForMonths,
   monthsBetween, cutoffWarnings, documentChecklist, verifyReferenceCode,
-  formatCountdown, postedAgo, reanchorSeed, validateProviderData } from "./core.js";
+  formatCountdown, postedAgo, reanchorSeed, validateProviderData, sanitizeCriteria,
+  recordLedger, ledgerSpent, NARROW_FIELDS } from "./core.js";
 import { PEERS } from "./peers.js";
 
 const store = {
@@ -51,7 +52,7 @@ export class App {
         criteria: App.page.criteria,
         board: summarize(App.page.board),
         plan: store.get("fo_plan", []),
-        ledger: App.page.ledger(),
+        ledger: App.page.ledgerSummary(),
         version: App.page.version,
       };
     },
@@ -60,18 +61,25 @@ export class App {
       return store.get("fo_ledger", { budget: 12, entries: [] });
     },
 
-    recordCrossSite(peerName, payload) {
+    ledgerSummary() {
       const ledger = App.page.ledger();
-      if (ledger.entries.length >= ledger.budget) {
-        return { ok: false, reason: "Disclosure budget for this session is used up; the board still shows published openings." };
-      }
-      ledger.entries.push({ at: new Date().toISOString(), peer: peerName, fields: Object.keys(payload) });
-      store.set("fo_ledger", ledger);
-      renderLedger();
-      return { ok: true, remaining: ledger.budget - ledger.entries.length };
+      return { budget: ledger.budget, spent: ledgerSpent(ledger),
+        remaining: Math.max(0, ledger.budget - ledgerSpent(ledger)),
+        entries: ledger.entries.slice(-12).map((e) => ({ at: e.at, peer: e.peer, fields: e.fields, cached: !!e.cached })) };
+    },
+
+    recordCrossSite(peerName, payload, key) {
+      const fields = Object.keys(payload).filter((k) => NARROW_FIELDS.includes(k));
+      const result = recordLedger(App.page.ledger(), { peer: peerName, fields, key });
+      if (result.ok) { store.set("fo_ledger", result.ledger); renderLedger(); }
+      return result;
     },
 
     computeAgeBand(args) {
+      if (!Number.isInteger(args.months)) return { ok: false, reason: "months must be a whole number.", field: "months" };
+      if (args.start_date && Number.isNaN(+new Date(args.start_date))) {
+        return { ok: false, reason: "start_date must be YYYY-MM-DD.", field: "start_date" };
+      }
       const band = ageBandForMonths(args.months);
       if (!band) return { ok: false, reason: "Age in months is outside the served bands (0-71).", field: "months" };
       return { ok: true, age_band: band.code, label: band.label,
@@ -79,9 +87,9 @@ export class App {
     },
 
     setCriteria(args) {
-      const clean = { ...args };
-      if (clean.language === "") clean.language = null;
-      App.page.criteria = { ...App.page.criteria, ...clean };
+      const checked = sanitizeCriteria(args);
+      if (!checked.ok) return checked;
+      App.page.criteria = { ...App.page.criteria, ...checked.criteria };
       App.page.version += 1;
       syncForm(); renderPreview(); renderAgeNote();
       return { ok: true, criteria: App.page.criteria, version: App.page.version };
@@ -110,29 +118,49 @@ export class App {
       if (args.reference_code && !verifyReferenceCode(args.reference_code)) {
         return { ok: false, reason: "That reference code does not check out; re-read it and retry.", field: "reference_code" };
       }
-      plan.push({ ...args, saved_at: new Date().toISOString() });
+      const entry = { saved_at: new Date().toISOString() };
+      for (const k of ["note", "kind", "provider", "reference_code", "tour_at", "vacancy_id"]) {
+        if (typeof args[k] === "string" && args[k]) entry[k] = args[k].slice(0, 200);
+      }
+      if (!entry.note && !entry.reference_code) {
+        return { ok: false, reason: "Nothing to save: give a note or a reference code.", field: "note" };
+      }
+      plan.push(entry);
+      while (plan.length > 50) plan.shift();
       store.set("fo_plan", plan);
       renderPlan();
       return { ok: true, plan };
     },
 
     checklist(args) {
-      return { ok: true, ...documentChecklist(args) };
+      const situation = {};
+      for (const k of ["employed", "job_seeking", "in_school", "single_parent", "has_approval_letter"]) {
+        if (args && args[k] !== undefined) {
+          if (typeof args[k] !== "boolean") return { ok: false, reason: k + " must be true or false.", field: k };
+          situation[k] = args[k];
+        }
+      }
+      return { ok: true, ...documentChecklist(situation) };
     },
 
     getPlan() {
-      return { ok: true, plan: store.get("fo_plan", []), ledger: App.page.ledger(),
+      return { ok: true, plan: store.get("fo_plan", []).slice(-20), ledger: App.page.ledgerSummary(),
         checklist_progress: store.get("fo_checklist", {}) };
     },
 
     prepareTour(args) {
       const peer = PEERS.providers.find((p) => p.id === args.provider_id);
       if (!peer) return { ok: false, reason: "Unknown provider.", field: "provider_id" };
+      const { request_id: _drop, ...narrow } = narrowPayload(App.page.criteria, "preview");
+      const logged = App.page.recordCrossSite(peer.name, narrow,
+        "tour:" + peer.id + ":" + JSON.stringify(narrow));
+      if (!logged.ok) return { ok: false, reason: logged.reason, field: "disclosure_budget" };
       const requestId = "req-" + Math.random().toString(36).slice(2, 10);
       const payload = narrowPayload(App.page.criteria, requestId);
       const url = peer.origin + "/?tour=" + encodeURIComponent(args.vacancy_id || "")
         + "&age_band=" + payload.age_band + "&request_id=" + requestId + "#reserve";
-      return { ok: true, request_id: requestId, provider: peer.name, url, payload,
+      return { ok: true, request_id: requestId, provider: peer.name, url, payload: narrow,
+        disclosure: { cached: logged.cached, remaining: logged.remaining },
         note: "Contact details are entered only on the provider site; this desk receives a reference code." };
     },
 
@@ -294,14 +322,14 @@ function renderChecklist() {
 
 function renderLedger() {
   const ledger = App.page.ledger();
-  const remaining = Math.max(0, ledger.budget - ledger.entries.length);
+  const remaining = Math.max(0, ledger.budget - ledger.entries.filter((e) => !e.cached).length);
   document.querySelector("#ledger").innerHTML =
     '<p><span class="ledger-num">' + remaining + "</span> of " + ledger.budget
     + " cross-site checks left this session. Every check is recorded here with the exact fields sent.</p>"
     + (ledger.entries.length
       ? "<table><thead><tr><th>When</th><th>Provider desk</th><th>Fields sent</th></tr></thead><tbody>"
         + ledger.entries.map((e) => "<tr><td>" + esc(e.at.slice(0, 16).replace("T", " ")) + "</td><td>"
-          + esc(e.peer) + "</td><td>" + esc(e.fields.join(", ")) + "</td></tr>").join("") + "</tbody></table>"
+          + esc(e.peer) + "</td><td>" + esc(e.fields.join(", ")) + (e.cached ? " (cached, free)" : "") + "</td></tr>").join("") + "</tbody></table>"
       : "<p>No cross-site checks yet. Searching the board above reads published openings and sends nothing about your family.</p>");
 }
 
@@ -366,6 +394,7 @@ if (typeof window !== "undefined") {
     renderPlan(); renderLedger(); renderChecklist();
     document.querySelector("#board-status").textContent = "Local data cleared.";
   });
+  window.addEventListener("fo-ledger", renderLedger);
   // Reference-code return from a provider window. Origin must be a known
   // provider origin; anything else is ignored.
   window.addEventListener("message", (event) => {
