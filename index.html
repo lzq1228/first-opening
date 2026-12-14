@@ -2,30 +2,63 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>First Opening — childcare openings relay</title>
+<meta name="description" content="Search expiring childcare openings across independent providers. Your child's details never leave this browser. Works fully without an AI key.">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="site.js"></script>
 </head><body>
-<header class="top"><h1>First Opening <span class="badge">Demo network</span></h1>
-<p>Your child's details never leave this browser. Independent providers publish expiring openings on their own sites; this desk only sends an age band and a start window, with your consent.</p></header>
+<header class="top"><div class="wrap"><h1>First Opening <span class="badge">Demo network</span></h1>
+<p><strong>Your child's details never leave this browser.</strong> Independent providers publish expiring openings on their own sites; this desk sends only an age band and a start window, and only with your consent.</p>
+<p class="meta" style="color:#ffffffd9">46% of US children under six live in licensed child-care deserts. Finding an opening should not mean calling provider after provider.</p></div></header>
 <main>
-<section class="card" aria-label="Your search">
-<h2>What you need</h2>
-<label>Age band <select id="age_band">
-<option value="infant">Infant</option><option value="toddler" selected>Toddler</option>
-<option value="twos">Twos</option><option value="preschool">Preschool</option><option value="pre_k">Pre-K</option>
+<section class="card" aria-labelledby="search-heading">
+<h2 id="search-heading" style="margin-top:0">What you need</h2>
+<p class="meta">Prefilled with an example search — change anything, or just press the button.</p>
+<fieldset><legend>Child's age (stays in this browser)</legend>
+<label>Birthdate (optional) <input id="birthdate" type="date"></label>
+<label>or age band <select id="age_band">
+<option value="infant">Infant (0–11 mo)</option><option value="toddler" selected>Toddler (12–23 mo)</option>
+<option value="twos">Twos (24–35 mo)</option><option value="preschool">Preschool (36–47 mo)</option>
+<option value="pre_k">Pre-K (48–71 mo)</option>
 </select></label>
+<div id="age-note" role="status"></div>
+</fieldset>
 <label>Start date <input id="start_date" type="date"></label>
-<label>Zone <select id="zone"><option>north</option><option>central</option><option>south</option><option>east</option><option>west</option></select></label>
+<label>Zone <select id="zone"><option value="north">North</option><option value="central">Central</option><option value="south">South</option><option value="east">East</option><option value="west">West</option></select></label>
 <label>Language <select id="language"><option value="">Any</option><option value="en">English</option><option value="es" selected>Spanish</option></select></label>
+<label>Budget band <select id="budget_band"><option value="">Any</option><option value="$">$</option><option value="$$" selected>$$</option><option value="$$$">$$$</option></select></label>
+<fieldset><legend>Days needed</legend>
+<label><input type="checkbox" class="day" value="mon" checked> Mon</label>
+<label><input type="checkbox" class="day" value="tue" checked> Tue</label>
+<label><input type="checkbox" class="day" value="wed" checked> Wed</label>
+<label><input type="checkbox" class="day" value="thu" checked> Thu</label>
+<label><input type="checkbox" class="day" value="fri" checked> Fri</label>
+<label><input type="checkbox" class="day" value="sat"> Sat</label>
+<label><input type="checkbox" id="flexible_days"> Flexible</label>
+</fieldset>
 <label><input id="needs_subsidy" type="checkbox" checked> Need a subsidy spot</label>
-<p>Days: Mon–Fri (prefilled example search)</p>
 <div class="preview" id="preview" aria-label="What will be sent"></div>
 <p><button id="ask">Ask the network</button></p>
 <p id="board-status" role="status"></p>
 </section>
-<section aria-label="Answer board"><h2>Answer board</h2><div id="board"></div></section>
-<section class="card" aria-label="Your plan"><h2>Your plan</h2><div id="plan"></div>
-<h3>Disclosure ledger</h3><div id="ledger"></div>
+<section aria-labelledby="board-heading"><h2 id="board-heading">Answer board</h2><div id="board"></div></section>
+<section class="card" aria-labelledby="plan-heading"><h2 id="plan-heading" style="margin-top:0">Your plan</h2>
+<div id="plan"></div>
+<fieldset><legend>Add a reference code manually</legend>
+<label>Code <input id="manual-code" placeholder="FO-…-……" autocomplete="off"></label>
+<label>Provider <select id="manual-provider"></select></label>
+<button class="secondary" id="manual-add">Add to plan</button>
+<p id="manual-note" role="status"></p></fieldset>
+<h3>Subsidy documents checklist</h3>
+<p class="meta">Situation categories only — no income figures, nothing leaves this browser. Preparation checklist, not an eligibility determination.</p>
+<label><input type="checkbox" class="situation" value="employed"> Employed</label>
+<label><input type="checkbox" class="situation" value="job_seeking"> Job-seeking</label>
+<label><input type="checkbox" class="situation" value="in_school"> In school</label>
+<label><input type="checkbox" class="situation" value="single_parent"> Single parent</label>
+<label><input type="checkbox" class="situation" value="has_approval_letter"> Already have approval letter</label>
+<div id="checklist"></div>
+<p><button class="secondary" id="print-checklist">Print checklist</button></p>
+<h3>Disclosure ledger</h3>
+<div id="ledger"></div>
 <p><button class="secondary" id="wipe">Clear my local data</button></p></section>
 </main>
 
@@ -43,6 +76,7 @@
     <div data-ns-slot="settings"></div>
   </div>
 </section>
-<footer>Demo network — fictional providers, seeded vacancies with timestamps relative to your visit. License numbers are provider-reported, not verified. Fees are bands, not quotes. Static sites: your plan and ledger live only in this browser.</footer>
+<footer><p>Demo network — fictional providers, seeded vacancies; timestamps are anchored to your visit so expiry works whenever you open this page. License numbers are provider-reported, not verified. Fees are bands, not quotes. Fit results are a pre-check against published rules, not an admission promise.</p>
+<p>Static sites, no accounts, no tracking: your plan, checklist and ledger live only in this browser. Providers keep their own inventory on their own sites — no platform holds it, or your family.</p></footer>
 <script type="module" src="app.js"></script>
 </body></html>

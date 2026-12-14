@@ -39,7 +39,7 @@ class SiteActions {
         execute: (a) => App.page.saveToPlan(a) },
       { name: "get_document_checklist", effect: "read",
         inputSchema: S({ employed: { type: "boolean" }, job_seeking: { type: "boolean" },
-          in_school: { type: "boolean" }, has_approval_letter: { type: "boolean" } }),
+          in_school: { type: "boolean" }, single_parent: { type: "boolean" }, has_approval_letter: { type: "boolean" } }),
         description: "Subsidy document preparation checklist from situation categories only. Never ask for income figures.",
         execute: (a) => App.page.checklist(a) },
       { name: "get_plan", effect: "read", inputSchema: S({}),

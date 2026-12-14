@@ -1,13 +1,20 @@
 
 // First Opening coordination desk page object. Buttons and agent actions call
-// the same methods; facts come from core.js only.
-import { judgeCriteria, matchOpenings, narrowPayload, seedProviders, ageBandForMonths, cutoffWarnings } from "./core.js";
+// the same methods; facts come from core.js only. The child's birthdate is
+// converted to an age band in this browser and never stored or sent.
+import { judgeCriteria, matchOpenings, narrowPayload, seedProviders, ageBandForMonths,
+  monthsBetween, cutoffWarnings, documentChecklist, verifyReferenceCode,
+  formatCountdown, postedAgo, reanchorSeed, validateProviderData } from "./core.js";
 import { PEERS } from "./peers.js";
 
 const store = {
   get(key, fallback) { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } },
   set(key, value) { localStorage.setItem(key, JSON.stringify(value)); },
 };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const LANG = { en: "English", es: "Spanish" };
+const BAND = { infant: "Infant", toddler: "Toddler", twos: "Twos", preschool: "Preschool", pre_k: "Pre-K" };
+const TYPE = { center: "Child care center", family: "Family child care", head_start: "Head Start", co_op: "Co-op" };
 
 export class App {
   static page = {
@@ -15,20 +22,27 @@ export class App {
     providers: [],
     board: { fit: [], waitlist: [], nearMiss: [] },
     version: 0,
+    sourceNote: "",
 
     async loadProviders() {
       const loaded = [];
+      let live = 0;
       for (const peer of PEERS.providers) {
         try {
           const res = await fetch(peer.origin + "/vacancies.json", { mode: "cors" });
           if (!res.ok) throw new Error("HTTP " + res.status);
-          loaded.push(await res.json());
+          const data = reanchorSeed(await res.json());
+          if (!validateProviderData(data).ok) throw new Error("invalid provider data");
+          loaded.push(data); live += 1;
         } catch {
           const seed = seedProviders().find((s) => s.provider.id === peer.id);
           if (seed) loaded.push({ ...seed, demo_seed: true, fallback: true });
         }
       }
       App.page.providers = loaded;
+      App.page.sourceNote = live === PEERS.providers.length
+        ? "Live from each provider's own site."
+        : "Some provider sites did not answer; showing their last published demo openings with expiry.";
       return loaded;
     },
 
@@ -65,9 +79,11 @@ export class App {
     },
 
     setCriteria(args) {
-      App.page.criteria = { ...App.page.criteria, ...args };
+      const clean = { ...args };
+      if (clean.language === "") clean.language = null;
+      App.page.criteria = { ...App.page.criteria, ...clean };
       App.page.version += 1;
-      syncForm(); renderPreview();
+      syncForm(); renderPreview(); renderAgeNote();
       return { ok: true, criteria: App.page.criteria, version: App.page.version };
     },
 
@@ -91,6 +107,9 @@ export class App {
 
     saveToPlan(args) {
       const plan = store.get("fo_plan", []);
+      if (args.reference_code && !verifyReferenceCode(args.reference_code)) {
+        return { ok: false, reason: "That reference code does not check out; re-read it and retry.", field: "reference_code" };
+      }
       plan.push({ ...args, saved_at: new Date().toISOString() });
       store.set("fo_plan", plan);
       renderPlan();
@@ -98,23 +117,12 @@ export class App {
     },
 
     checklist(args) {
-      const items = [
-        "Child birth certificate or hospital record",
-        "Proof of address (utility bill or lease)",
-        "Photo ID for each parent or guardian",
-        "Child immunization record",
-      ];
-      if (args.employed) items.push("Recent pay stubs or employer letter with schedule");
-      if (args.job_seeking) items.push("Job-search log or workforce-center registration");
-      if (args.in_school) items.push("School enrollment and class schedule");
-      items.push(args.has_approval_letter
-        ? "Subsidy approval letter"
-        : "Subsidy application receipt, or apply through your local CCR&R");
-      return { ok: true, framing: "Preparation checklist, not an eligibility determination.", items };
+      return { ok: true, ...documentChecklist(args) };
     },
 
     getPlan() {
-      return { ok: true, plan: store.get("fo_plan", []), ledger: App.page.ledger() };
+      return { ok: true, plan: store.get("fo_plan", []), ledger: App.page.ledger(),
+        checklist_progress: store.get("fo_checklist", {}) };
     },
 
     prepareTour(args) {
@@ -123,8 +131,8 @@ export class App {
       const requestId = "req-" + Math.random().toString(36).slice(2, 10);
       const payload = narrowPayload(App.page.criteria, requestId);
       const url = peer.origin + "/?tour=" + encodeURIComponent(args.vacancy_id || "")
-        + "&age_band=" + payload.age_band + "&request_id=" + requestId;
-      return { ok: true, request_id: requestId, provider: peer.name, url,
+        + "&age_band=" + payload.age_band + "&request_id=" + requestId + "#reserve";
+      return { ok: true, request_id: requestId, provider: peer.name, url, payload,
         note: "Contact details are entered only on the provider site; this desk receives a reference code." };
     },
 
@@ -146,50 +154,155 @@ function summarize(board) {
   return { fit: board.fit.map(row), waitlist: board.waitlist.map(row), nearMiss: board.nearMiss.map(row) };
 }
 
-function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function card(r, group) {
+  const now = Date.now();
+  const p = r.provider, v = r.vacancy;
+  const chips = [
+    '<span class="chip">' + esc(TYPE[p.type] || p.type) + "</span>",
+    '<span class="chip">' + esc(p.zone) + " zone</span>",
+    '<span class="chip">fee band ' + esc(p.fee_band) + "</span>",
+    ...p.languages.map((l) => '<span class="chip lang">' + esc(LANG[l] || l) + "</span>"),
+    v.subsidy_spots > 0 ? '<span class="chip subsidy">subsidy spot open</span>' : "",
+  ].join("");
+  const spotsLine = group === "waitlist"
+    ? "Waitlist open · about " + v.waitlist_length + " ahead (as of joining; provider confirms changes)"
+    : v.spots + " spot(s)" + (v.subsidy_spots ? " · " + v.subsidy_spots + " subsidy" : "");
+  return '<article class="card"><h3>' + esc(p.name) + " — " + esc(BAND[v.age_band] || v.age_band) + "</h3>"
+    + "<p>" + chips + "</p>"
+    + "<p>" + esc(spotsLine) + " · available from " + esc(v.available_from) + "</p>"
+    + '<p class="' + r.freshness.state + '">' + esc(postedAgo(v.published_at, now))
+    + " · expires in " + formatCountdown(r.freshness.remainMs) + "</p>"
+    + '<p class="reasons">' + r.reasons.map(esc).join(" · ") + "</p>"
+    + (r.cautions.length ? '<p class="caution">' + r.cautions.map(esc).join(" · ") + "</p>" : "")
+    + (r.whatWouldChange ? "<p><strong>What would have to change:</strong> " + esc(r.whatWouldChange) + "</p>" : "")
+    + (v.notes ? '<p class="meta">' + esc(v.notes) + "</p>" : "")
+    + '<div class="spacer"></div><p>'
+    + '<button data-tour="' + esc(p.id) + '" data-vacancy="' + esc(v.id) + '">'
+    + (group === "waitlist" ? "Join waitlist at provider" : "Reserve a tour") + "</button> "
+    + '<button class="secondary" data-save="' + esc(p.name) + " — " + esc(BAND[v.age_band] || v.age_band) + '">Save</button>'
+    + "</p></article>";
+}
 
-function card(r) {
-  const hours = Math.max(0, Math.round(r.freshness.remainMs / 3600000));
-  return '<article class="card"><h3>' + esc(r.provider.name) + " — " + esc(r.vacancy.age_band.replace("_", "-")) + "</h3>"
-    + "<p>" + esc(r.provider.type) + " · " + esc(r.provider.zone) + " zone · fee band " + esc(r.provider.fee_band)
-    + " · languages " + esc(r.provider.languages.join(", ")) + "</p>"
-    + '<p class="' + r.freshness.state + '">' + r.freshness.state + " · expires in " + hours + "h</p>"
-    + "<p>" + r.reasons.map(esc).join(" · ") + "</p>"
-    + (r.cautions.length ? "<p>" + r.cautions.map(esc).join(" · ") + "</p>" : "")
-    + (r.whatWouldChange ? "<p>What would have to change: " + esc(r.whatWouldChange) + "</p>" : "")
-    + '<p><button data-tour="' + esc(r.provider.id) + '" data-vacancy="' + esc(r.vacancy.id) + '">Reserve a tour</button></p></article>';
+function groupHtml(title, rows, group, emptyText) {
+  return "<h3>" + title + " (" + rows.length + ")</h3>"
+    + (rows.length ? '<div class="grid">' + rows.map((r) => card(r, group)).join("") + "</div>"
+      : "<p>" + emptyText + "</p>");
 }
 
 function renderBoard() {
   const b = App.page.board;
   document.querySelector("#board").innerHTML =
-    "<h3>Fits (" + b.fit.length + ")</h3>" + (b.fit.map(card).join("") || "<p>No fit right now.</p>")
-    + "<h3>Waitlist (" + b.waitlist.length + ")</h3>" + (b.waitlist.map(card).join("") || "<p>None.</p>")
-    + "<h3>Near miss (" + b.nearMiss.length + ")</h3>" + (b.nearMiss.map(card).join("") || "<p>None.</p>");
+    groupHtml("Fits your search", b.fit, "fit", "No fit right now — check near misses, or widen the search.")
+    + groupHtml("Waitlist", b.waitlist, "waitlist", "No waitlist rows for this search.")
+    + groupHtml("Near miss — off by one thing", b.nearMiss, "nearMiss", "Nothing is off by just one thing.");
   document.querySelectorAll("[data-tour]").forEach((btn) => btn.addEventListener("click", () => {
     const prep = App.page.prepareTour({ provider_id: btn.dataset.tour, vacancy_id: btn.dataset.vacancy });
-    if (prep.ok) window.open(prep.url, "_blank");
+    if (prep.ok) window.open(prep.url, "_blank", "noopener");
+  }));
+  document.querySelectorAll("[data-save]").forEach((btn) => btn.addEventListener("click", () => {
+    App.page.saveToPlan({ note: btn.dataset.save, kind: "saved_result" });
+    document.querySelector("#board-status").textContent = "Saved to your plan below.";
   }));
 }
 
 function renderPreview() {
   const payload = narrowPayload(App.page.criteria, "preview");
-  document.querySelector("#preview").textContent =
-    "What will be sent: " + JSON.stringify(payload);
+  const { request_id, ...fields } = payload;
+  document.querySelector("#preview").innerHTML =
+    "<strong>What will be sent</strong> if you ask a provider desk (nothing else, ever): <code>"
+    + esc(JSON.stringify(fields)) + "</code>";
+}
+
+function renderAgeNote() {
+  const el = document.querySelector("#age-note");
+  const birth = document.querySelector("#birthdate").value;
+  if (!birth) { el.innerHTML = ""; return; }
+  const months = monthsBetween(birth, App.page.criteria.start_date);
+  if (months === null) {
+    el.innerHTML = '<p class="warn">That birthdate is after the start date — check the dates. Nothing was sent anywhere.</p>';
+    return;
+  }
+  const band = ageBandForMonths(months);
+  if (!band) {
+    el.innerHTML = '<p class="warn">Age at start date is outside the served bands (0–71 months).</p>';
+    return;
+  }
+  const warnings = cutoffWarnings(months, App.page.criteria.start_date);
+  el.innerHTML = "<p>Age band at start date: <strong>" + esc(band.label) + "</strong> (" + months
+    + " months). Birthdate converted locally; only the band can be sent.</p>"
+    + warnings.map((w) => '<p class="warn">' + esc(w) + "</p>").join("");
+}
+
+function icsFor(entry) {
+  const dt = (iso) => iso.replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const start = entry.tour_at || entry.saved_at;
+  const end = new Date(+new Date(start) + 3600000).toISOString();
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//First Opening//EN", "BEGIN:VEVENT",
+    "UID:" + (entry.reference_code || "saved") + "@first-opening",
+    "DTSTAMP:" + dt(new Date().toISOString()), "DTSTART:" + dt(start), "DTEND:" + dt(end),
+    "SUMMARY:Childcare tour — " + (entry.provider || entry.note || "provider"),
+    "DESCRIPTION:Reference code " + (entry.reference_code || "n/a"),
+    "END:VEVENT", "END:VCALENDAR"].join("\r\n");
 }
 
 function renderPlan() {
   const plan = store.get("fo_plan", []);
-  document.querySelector("#plan").innerHTML = plan.length
-    ? plan.map((p) => "<p>" + esc(JSON.stringify(p)) + "</p>").join("")
-    : "<p>Nothing saved yet. Reserve a tour or save a result.</p>";
+  const el = document.querySelector("#plan");
+  if (!plan.length) {
+    el.innerHTML = "<p>Nothing saved yet. Reserve a tour, join a waitlist, or save a result — reference codes land here.</p>";
+    return;
+  }
+  el.innerHTML = "<table><thead><tr><th>What</th><th>Provider</th><th>Reference</th><th>When</th><th></th></tr></thead><tbody>"
+    + plan.map((p, i) => "<tr><td>" + esc(p.note || p.kind || "Saved") + "</td><td>" + esc(p.provider || "")
+      + "</td><td>" + esc(p.reference_code || "") + "</td><td>"
+      + esc(p.tour_at ? new Date(p.tour_at).toLocaleString() : (p.saved_at || "").slice(0, 10))
+      + '</td><td>' + (p.reference_code
+        ? '<button class="secondary small" data-ics="' + i + '">.ics</button> ' : "")
+      + '<button class="secondary small" data-remove="' + i + '">Remove</button></td></tr>').join("")
+    + "</tbody></table>";
+  el.querySelectorAll("[data-ics]").forEach((b) => b.addEventListener("click", () => {
+    const entry = store.get("fo_plan", [])[Number(b.dataset.ics)];
+    const blob = new Blob([icsFor(entry)], { type: "text/calendar" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "tour-" + entry.reference_code + ".ics"; a.click();
+    URL.revokeObjectURL(a.href);
+  }));
+  el.querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", () => {
+    const plan2 = store.get("fo_plan", []);
+    plan2.splice(Number(b.dataset.remove), 1);
+    store.set("fo_plan", plan2); renderPlan();
+  }));
+}
+
+function renderChecklist() {
+  const situation = {};
+  document.querySelectorAll(".situation").forEach((c) => { situation[c.value] = c.checked; });
+  const { framing, items } = documentChecklist(situation);
+  const progress = store.get("fo_checklist", {});
+  document.querySelector("#checklist").innerHTML =
+    '<p class="meta">' + esc(framing) + '</p><ul class="checklist">'
+    + items.map((i) => '<li><label><input type="checkbox" data-check="' + esc(i.id) + '"'
+      + (progress[i.id] ? " checked" : "") + "> <strong>" + esc(i.title) + "</strong></label>"
+      + '<br><span class="meta">Where: ' + esc(i.where) + " · Alternative: " + esc(i.alternative) + "</span></li>").join("")
+    + "</ul>";
+  document.querySelectorAll("[data-check]").forEach((c) => c.addEventListener("change", () => {
+    const p = store.get("fo_checklist", {});
+    p[c.dataset.check] = c.checked;
+    store.set("fo_checklist", p);
+  }));
 }
 
 function renderLedger() {
   const ledger = App.page.ledger();
+  const remaining = Math.max(0, ledger.budget - ledger.entries.length);
   document.querySelector("#ledger").innerHTML =
-    "<p>Cross-site checks this session: " + ledger.entries.length + " / " + ledger.budget + "</p>"
-    + ledger.entries.map((e) => "<p>" + esc(e.at) + " · " + esc(e.peer) + " · fields: " + esc(e.fields.join(", ")) + "</p>").join("");
+    '<p><span class="ledger-num">' + remaining + "</span> of " + ledger.budget
+    + " cross-site checks left this session. Every check is recorded here with the exact fields sent.</p>"
+    + (ledger.entries.length
+      ? "<table><thead><tr><th>When</th><th>Provider desk</th><th>Fields sent</th></tr></thead><tbody>"
+        + ledger.entries.map((e) => "<tr><td>" + esc(e.at.slice(0, 16).replace("T", " ")) + "</td><td>"
+          + esc(e.peer) + "</td><td>" + esc(e.fields.join(", ")) + "</td></tr>").join("") + "</tbody></table>"
+      : "<p>No cross-site checks yet. Searching the board above reads published openings and sends nothing about your family.</p>");
 }
 
 function syncForm() {
@@ -198,26 +311,75 @@ function syncForm() {
   document.querySelector("#start_date").value = c.start_date;
   document.querySelector("#zone").value = c.zone;
   document.querySelector("#language").value = c.language || "";
+  document.querySelector("#budget_band").value = c.budget_band || "";
   document.querySelector("#needs_subsidy").checked = !!c.needs_subsidy;
+  document.querySelector("#flexible_days").checked = !!c.flexible_days;
+  document.querySelectorAll(".day").forEach((d) => { d.checked = c.days.includes(d.value); });
+}
+
+function readForm() {
+  const birth = document.querySelector("#birthdate").value;
+  let band = document.querySelector("#age_band").value;
+  if (birth) {
+    const months = monthsBetween(birth, document.querySelector("#start_date").value || App.page.criteria.start_date);
+    const computed = months === null ? null : ageBandForMonths(months);
+    if (computed) band = computed.code;
+  }
+  App.page.criteria = { ...App.page.criteria,
+    age_band: band,
+    start_date: document.querySelector("#start_date").value || App.page.criteria.start_date,
+    zone: document.querySelector("#zone").value,
+    language: document.querySelector("#language").value || null,
+    budget_band: document.querySelector("#budget_band").value || null,
+    needs_subsidy: document.querySelector("#needs_subsidy").checked,
+    flexible_days: document.querySelector("#flexible_days").checked,
+    days: [...document.querySelectorAll(".day")].filter((d) => d.checked).map((d) => d.value) };
+  document.querySelector("#age_band").value = band;
 }
 
 if (typeof window !== "undefined") {
-  syncForm(); renderPreview(); renderPlan(); renderLedger();
+  syncForm(); renderPreview(); renderPlan(); renderLedger(); renderChecklist();
+  document.querySelector("#manual-provider").innerHTML =
+    PEERS.providers.map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + "</option>").join("");
+  const refresh = () => { readForm(); renderPreview(); renderAgeNote(); };
+  document.querySelectorAll("#birthdate,#age_band,#start_date,#zone,#language,#budget_band,#needs_subsidy,#flexible_days,.day")
+    .forEach((el) => el.addEventListener("change", refresh));
+  document.querySelectorAll(".situation").forEach((c) => c.addEventListener("change", renderChecklist));
+  document.querySelector("#print-checklist").addEventListener("click", () => window.print());
   document.querySelector("#ask").addEventListener("click", async () => {
-    App.page.criteria = { ...App.page.criteria,
-      age_band: document.querySelector("#age_band").value,
-      start_date: document.querySelector("#start_date").value || App.page.criteria.start_date,
-      zone: document.querySelector("#zone").value,
-      language: document.querySelector("#language").value || null,
-      needs_subsidy: document.querySelector("#needs_subsidy").checked };
-    renderPreview();
+    refresh();
     document.querySelector("#board-status").textContent = "Asking the network…";
+    await App.page.loadProviders();
     await App.page.search();
-    document.querySelector("#board-status").textContent = "Answer board updated from published openings.";
+    document.querySelector("#board-status").textContent =
+      "Answer board updated. " + App.page.sourceNote;
+  });
+  document.querySelector("#manual-add").addEventListener("click", () => {
+    const code = document.querySelector("#manual-code").value.trim().toUpperCase();
+    const result = App.page.saveToPlan({ note: "Tour / waitlist", kind: "manual_code",
+      provider: document.querySelector("#manual-provider").value, reference_code: code });
+    document.querySelector("#manual-note").textContent = result.ok
+      ? "Added to your plan." : result.reason;
   });
   document.querySelector("#wipe").addEventListener("click", () => {
-    localStorage.removeItem("fo_plan"); localStorage.removeItem("fo_ledger");
-    renderPlan(); renderLedger();
+    for (const k of ["fo_plan", "fo_ledger", "fo_checklist"]) localStorage.removeItem(k);
+    renderPlan(); renderLedger(); renderChecklist();
+    document.querySelector("#board-status").textContent = "Local data cleared.";
   });
-  App.page.search();
+  // Reference-code return from a provider window. Origin must be a known
+  // provider origin; anything else is ignored.
+  window.addEventListener("message", (event) => {
+    const peer = PEERS.providers.find((p) => new URL(p.origin).origin === event.origin);
+    if (!peer || !event.data || event.data.type !== "first-opening:reference") return;
+    const { reference_code, kind, tour_at, vacancy_id } = event.data;
+    if (!verifyReferenceCode(reference_code)) return;
+    App.page.saveToPlan({ note: kind === "waitlist" ? "Waitlist joined" : "Tour reserved",
+      kind: kind || "tour", provider: peer.name, reference_code, tour_at, vacancy_id });
+    document.querySelector("#board-status").textContent =
+      "Reference code received from " + peer.name + " and saved to your plan.";
+  });
+  App.page.search().then(() => {
+    document.querySelector("#board-status").textContent =
+      "Example search shown. " + App.page.sourceNote;
+  });
 }
