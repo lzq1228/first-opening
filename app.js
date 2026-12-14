@@ -222,9 +222,9 @@ function card(r, group) {
 }
 
 function groupHtml(title, rows, group, emptyText) {
-  return "<h3>" + title + " (" + rows.length + ")</h3>"
+  return '<h3 class="group">' + title + " (" + rows.length + ")</h3>"
     + (rows.length ? '<div class="grid">' + rows.map((r) => card(r, group)).join("") + "</div>"
-      : "<p>" + emptyText + "</p>");
+      : '<p class="empty">' + emptyText + "</p>");
 }
 
 function renderBoard() {
@@ -289,7 +289,7 @@ function renderPlan() {
   const plan = store.get("fo_plan", []);
   const el = document.querySelector("#plan");
   if (!plan.length) {
-    el.innerHTML = "<p>Nothing saved yet. Reserve a tour, join a waitlist, or save a result — reference codes land here.</p>";
+    el.innerHTML = '<p class="empty">Nothing saved yet. Reserve a tour, join a waitlist, or save a result — reference codes land here.</p>';
     return;
   }
   el.innerHTML = "<table><thead><tr><th>What</th><th>Provider</th><th>Reference</th><th>When</th><th></th></tr></thead><tbody>"
@@ -342,7 +342,7 @@ function renderLedger() {
       ? "<table><thead><tr><th>When</th><th>Provider desk</th><th>Fields sent</th></tr></thead><tbody>"
         + ledger.entries.map((e) => "<tr><td>" + esc(e.at.slice(0, 16).replace("T", " ")) + "</td><td>"
           + esc(e.peer) + "</td><td>" + esc(e.fields.join(", ")) + (e.cached ? " (cached, free)" : "") + "</td></tr>").join("") + "</tbody></table>"
-      : "<p>No cross-site checks yet. Searching the board above reads published openings and sends nothing about your family.</p>");
+      : '<p class="empty">No cross-site checks yet. Searching the board above reads published openings and sends nothing about your family.</p>');
 }
 
 function syncForm() {
